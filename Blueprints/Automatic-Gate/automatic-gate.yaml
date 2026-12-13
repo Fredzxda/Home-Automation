@@ -3235,7 +3235,7 @@ actions:
                                 if in_activation_zone and travel_time_rate != 'once'
                                 else MAX_INT
                               }}
-                          timeout_type: >-
+                          timeout_type: &timeout_type >-
                             {% set earliest = namespace(key=none, seconds=none) %}
                             {% for key, value in timeouts.items() %}
                               {% set seconds = value | float(MAX_INT) %}
@@ -3245,7 +3245,7 @@ actions:
                               {% endif %}
                             {% endfor %}
                             {{ earliest.key }}
-                          timeout: "{{ max(timeouts[timeout_type] | float(MAX_INT), 0) }}"
+                          timeout: &timeout "{{ max(timeouts[timeout_type] | float(MAX_INT), 0) }}"
                       - alias: Wait for new driver position, vehicle left, travel time update or opening trigger
                         wait_for_trigger:
                           - alias: New position
@@ -4047,17 +4047,8 @@ actions:
                                 )
                                 else MAX_INT
                               }}
-                          timeout_type: >-
-                            {% set earliest = namespace(key=none, seconds=none) %}
-                            {% for key, value in timeouts.items() %}
-                              {% set seconds = value | float(MAX_INT) %}
-                              {% if earliest.key is none or seconds < earliest.seconds %}
-                                {% set earliest.key = key %}
-                                {% set earliest.seconds = seconds %}
-                              {% endif %}
-                            {% endfor %}
-                            {{ earliest.key }}
-                          trigger_timeout: "{{ max(timeouts[timeout_type] | float(MAX_INT), 0) }}"
+                          timeout_type: *timeout_type
+                          trigger_timeout: *timeout
                       - alias: Wait for events before closing the gate
                         wait_for_trigger:
                           - alias: Manual closing
