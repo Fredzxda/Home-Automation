@@ -1,14 +1,13 @@
 """Regression tests for Automatic Gate timeout selection.
 
 Run with: python -m unittest discover -s tests -p test_gate_timeout_selection.py
-Requires Jinja2. The HA template engine can return tiny floating-point
+Requires Jinja2 and PyYAML. The HA template engine can return tiny floating-point
 results as strings in scientific notation; represent that boundary explicitly.
 """
-import re
-import textwrap
 import unittest
 from pathlib import Path
 
+import yaml
 from jinja2 import Environment, StrictUndefined
 
 
@@ -17,11 +16,6 @@ BLUEPRINT = (
     / "Blueprints" / "Automatic-Gate" / "automatic-gate.yaml"
 )
 MAX_INT = 2147483647
-BLOCK = re.compile(
-    r'^([ ]+)timeout_type: >-\n((?:\1  [^\n]*\n)+)'
-    r'\1(timeout|trigger_timeout): "([^\n]+)"',
-    re.MULTILINE,
-)
 CASES = (
     ({"first": MAX_INT, "second": "1.2e-05", "third": MAX_INT}, "second", 0.000012),
     ({"first": "-1.2e-05", "second": 5, "third": 180}, "first", 0),
@@ -32,17 +26,34 @@ CASES = (
 )
 
 
+def timeout_blocks(node):
+    if isinstance(node, dict):
+        variables = node.get("variables")
+        if isinstance(variables, dict) and {"timeouts", "timeout_type"} <= variables.keys():
+            yield variables
+        for value in node.values():
+            yield from timeout_blocks(value)
+    elif isinstance(node, list):
+        for value in node:
+            yield from timeout_blocks(value)
+
+
 class TimeoutSelectionTests(unittest.TestCase):
     def test_arrival_and_closing_templates(self):
-        blocks = BLOCK.findall(BLUEPRINT.read_text(encoding="utf-8"))
-        self.assertEqual([block[2] for block in blocks], ["timeout", "trigger_timeout"])
+        # BaseLoader resolves YAML anchors and reads HA's !input tags as scalars.
+        blueprint = yaml.load(BLUEPRINT.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+        blocks = list(timeout_blocks(blueprint["actions"]))
+        self.assertEqual(len(blocks), 2)
+        for name in ("timeout", "trigger_timeout"):
+            self.assertEqual(sum(name in block for block in blocks), 1)
         env = Environment(undefined=StrictUndefined)
         env.globals["max"] = max
-        for _, selection, block_name, duration in blocks:
-            select = env.from_string(textwrap.dedent(selection))
-            wait = env.from_string(duration)
+        for name in ("timeout", "trigger_timeout"):
+            block = next(block for block in blocks if name in block)
+            select = env.from_string(block["timeout_type"])
+            wait = env.from_string(block[name])
             for timeouts, expected_key, expected_seconds in CASES:
-                with self.subTest(block=block_name, timeouts=timeouts):
+                with self.subTest(block=name, timeouts=timeouts):
                     variables = {"timeouts": timeouts, "MAX_INT": MAX_INT}
                     key = select.render(**variables).strip()
                     self.assertEqual(key, expected_key)
